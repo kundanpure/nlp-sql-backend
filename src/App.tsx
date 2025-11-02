@@ -1,28 +1,24 @@
-import React, { useState, useRef, FormEvent } from 'react'; // Import FormEvent for the form handler
+import React, { useState, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Send, Settings, X, Database, Zap, CheckCircle, AlertCircle, Download, Code, Activity, Rocket, Sparkles, Brain, Zap as Lightning } from 'lucide-react';
+import { Send, Settings, X, Database, Zap, CheckCircle, AlertCircle, Download, Code, Activity, Sparkles, Brain } from 'lucide-react';
 
-// --- TYPE DEFINITIONS ---
-
-// Define the shape of props for the FloatingCard component
+// TYPE DEFINITIONS
 interface FloatingCardProps {
   delay: number;
   color: string;
 }
 
-// Define the shape of the API response object
-interface ApiResponse {
+interface QueryResponse {
   message: string;
-  tables: string[];
+  tables_inspected: string[];
   sql_query: string;
-  csv: string;
+  reasoning: string;
+  results: Array<Record<string, any>>;
 }
-
 
 const AnimatedBackground = () => {
   return (
     <div className="fixed inset-0 overflow-hidden pointer-events-none">
-      {/* Animated blobs */}
       <motion.div
         className="absolute -top-40 -right-40 w-80 h-80 bg-blue-500/30 rounded-full blur-3xl"
         animate={{ y: [-50, 50, -50], x: [20, -20, 20] }}
@@ -43,7 +39,6 @@ const AnimatedBackground = () => {
   );
 };
 
-// FIX: Added the type for the component's props
 const FloatingCard = ({ delay, color }: FloatingCardProps) => {
   return (
     <motion.div
@@ -67,57 +62,80 @@ const FloatingCard = ({ delay, color }: FloatingCardProps) => {
 };
 
 const NLPSQLApp = () => {
-  const [query, setQuery] = useState('Which 10 customers have the highest order value?');
+  const [query, setQuery] = useState('Which hostels have students and what are their names?');
   const [backendUrl, setBackendUrl] = useState('http://127.0.0.1:8000');
   const [customerId, setCustomerId] = useState('');
   const [loading, setLoading] = useState(false);
-  
-  // FIX: Typed the state. It can be our ApiResponse shape or null.
-  const [response, setResponse] = useState<ApiResponse | null>(null);
-  const [error, setError] = useState<string | null>(null); // Good practice to type error state too
+  const [response, setResponse] = useState<QueryResponse | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
-  
-  // FIX: Typed the ref to be a div element.
   const resultsRef = useRef<HTMLDivElement | null>(null);
 
-  // FIX: Added the correct event type for the form submission handler.
   const handleSubmit = async (e: React.MouseEvent<HTMLButtonElement>) => {
-  e.preventDefault();
-  if (!query.trim()) return;
-  
-  setLoading(true);
-  setError(null);
-  
-  try {
-    const response = await fetch(`${backendUrl}/process-query`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        query: query.trim(),
-        customer_id: customerId || undefined,
-      }),
-    });
+    e.preventDefault();
+    if (!query.trim()) return;
     
-    const data = await response.json();
-    setResponse(data);
-    setTimeout(() => resultsRef.current?.scrollIntoView({ behavior: 'smooth' }), 100);
-  } catch (err) {
-    if (err instanceof Error) {
-  setError(err.message);
-} else {
-  setError('An unknown error occurred');
-}
-  } finally {
-    setLoading(false);
-  }
-};
+    setLoading(true);
+    setError(null);
+    setResponse(null);
+    
+    try {
+      const res = await fetch(`${backendUrl}/process-query`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          query: query.trim(),
+          customer_id: customerId || undefined,
+        }),
+      });
+      
+      if (!res.ok) {
+        throw new Error(`HTTP error! status: ${res.status}`);
+      }
+      
+      const data = await res.json();
+      console.log('Backend response:', data); // For debugging
+      setResponse(data);
+      setTimeout(() => resultsRef.current?.scrollIntoView({ behavior: 'smooth' }), 100);
+    } catch (err) {
+      if (err instanceof Error) {
+        setError(err.message);
+      } else {
+        setError('An unknown error occurred');
+      }
+      console.error('Error:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const downloadCSV = () => {
-    const element = document.createElement('a');
-    // TypeScript now knows `response.csv` exists if `response` is not null.
-    element.setAttribute('href', 'data:text/csv;charset=utf-8,' + encodeURIComponent(response?.csv || ''));
-    element.setAttribute('download', 'query_results.csv');
-    element.click();
+    if (!response?.results || response.results.length === 0) return;
+    
+    // Convert JSON results to CSV
+    const headers = Object.keys(response.results[0]);
+    const rows = response.results.map(row => 
+      headers.map(header => {
+        const value = row[header];
+        if (typeof value === 'string' && (value.includes(',') || value.includes('"'))) {
+          return `"${value.replace(/"/g, '""')}"`;
+        }
+        return value ?? '';
+      }).join(',')
+    );
+    
+    const csv = [headers.join(','), ...rows].join('\n');
+    
+    // Download
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const link = document.createElement('a');
+    const url = URL.createObjectURL(blob);
+    link.setAttribute('href', url);
+    link.setAttribute('download', 'query_results.csv');
+    link.style.visibility = 'hidden';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
   };
 
   return (
@@ -244,12 +262,13 @@ const NLPSQLApp = () => {
                   </div>
                   
                   <div>
-                    <label className="block text-sm text-gray-300 mb-2 font-semibold">Customer ID</label>
+                    <label className="block text-sm text-gray-300 mb-2 font-semibold">Customer ID (Optional)</label>
                     <input
                       type="text"
                       value={customerId}
                       onChange={(e) => setCustomerId(e.target.value)}
                       className="w-full px-4 py-3 rounded-xl border border-white/10 bg-white/5 focus:bg-white/10 focus:border-cyan-400 outline-none transition-all"
+                      placeholder="Leave empty if not needed"
                     />
                   </div>
                   
@@ -259,7 +278,7 @@ const NLPSQLApp = () => {
                     whileTap={{ scale: 0.98 }}
                     onClick={() => setShowSettings(false)}
                   >
-                    Save & Connect
+                    Save & Close
                   </motion.button>
                 </div>
               </div>
@@ -283,7 +302,7 @@ const NLPSQLApp = () => {
               
               <div className="relative border border-white/10 bg-gradient-to-br from-white/5 to-white/0 rounded-2xl p-8 backdrop-blur-xl">
                 <label className="block text-sm font-bold text-white mb-4 flex items-center gap-2">
-                  <Lightning className="w-5 h-5 text-yellow-400" />
+                  <Zap className="w-5 h-5 text-yellow-400" />
                   Ask Anything About Your Data
                 </label>
                 <textarea
@@ -311,7 +330,7 @@ const NLPSQLApp = () => {
                     <span className="relative z-10 flex items-center justify-center gap-2">
                       {loading ? (
                         <>
-                          <motion.div animate={{ rotate: 360 }} transition={{ duration: 1, repeat: Infinity }}>
+                          <motion.div animate={{ rotate: 360 }} transition={{ duration: 1, repeat: Infinity, ease: 'linear' }}>
                             <Zap className="w-5 h-5" />
                           </motion.div>
                           Processing...
@@ -393,7 +412,7 @@ const NLPSQLApp = () => {
                   </motion.div>
 
                   {/* Tables Card */}
-                  {response.tables?.length > 0 && (
+                  {response.tables_inspected && response.tables_inspected.length > 0 && (
                     <motion.div
                       className="border border-white/10 bg-gradient-to-br from-white/5 to-white/0 rounded-xl p-6 backdrop-blur-xl"
                       initial={{ opacity: 0, y: 20 }}
@@ -405,7 +424,7 @@ const NLPSQLApp = () => {
                         Tables Analyzed
                       </h3>
                       <div className="flex flex-wrap gap-3">
-                        {response.tables.map((table, idx) => (
+                        {response.tables_inspected.map((table, idx) => (
                           <motion.span
                             key={idx}
                             className="px-4 py-2 rounded-lg bg-gradient-to-r from-blue-500/30 to-cyan-400/30 border border-blue-400/50 text-sm font-medium text-blue-200"
@@ -433,13 +452,29 @@ const NLPSQLApp = () => {
                         Generated SQL
                       </h3>
                       <div className="bg-slate-900/50 rounded-lg p-4 overflow-x-auto border border-white/5">
-                        <code className="text-green-400 font-mono text-sm">{response.sql_query}</code>
+                        <code className="text-green-400 font-mono text-sm whitespace-pre-wrap">{response.sql_query}</code>
                       </div>
                     </motion.div>
                   )}
 
+                  {/* Reasoning Card */}
+                  {response.reasoning && (
+                    <motion.div
+                      className="border border-white/10 bg-gradient-to-br from-white/5 to-white/0 rounded-xl p-6 backdrop-blur-xl"
+                      initial={{ opacity: 0, y: 20 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ delay: 0.25 }}
+                    >
+                      <h3 className="font-bold text-white mb-3 flex items-center gap-2">
+                        <Brain className="w-5 h-5 text-yellow-400" />
+                        AI Reasoning
+                      </h3>
+                      <p className="text-gray-300 text-sm">{response.reasoning}</p>
+                    </motion.div>
+                  )}
+
                   {/* Results Table */}
-                  {response.csv && (
+                  {response.results && response.results.length > 0 && (
                     <motion.div
                       className="border border-white/10 bg-gradient-to-br from-white/5 to-white/0 rounded-xl p-6 backdrop-blur-xl"
                       initial={{ opacity: 0, y: 20 }}
@@ -449,7 +484,7 @@ const NLPSQLApp = () => {
                       <div className="flex items-center justify-between mb-4">
                         <h3 className="font-bold text-white flex items-center gap-2">
                           <Activity className="w-5 h-5 text-emerald-400" />
-                          Results
+                          Results ({response.results.length} rows)
                         </h3>
                         <motion.button
                           onClick={downloadCSV}
@@ -462,34 +497,44 @@ const NLPSQLApp = () => {
                         </motion.button>
                       </div>
                       <div className="overflow-x-auto">
-                        <table className="w-full text-sm">
-                          <thead>
-                            <tr className="border-b border-white/10">
-                              {response.csv.split('\n')[0].split(',').map((header, idx) => (
-                                <th key={idx} className="text-left px-4 py-3 font-semibold text-cyan-300">
-                                  {header}
-                                </th>
-                              ))}
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {response.csv.split('\n').slice(1).map((row, rowIdx) => (
-                              <motion.tr
-                                key={rowIdx}
-                                className="border-b border-white/5 hover:bg-white/5 transition-colors"
-                                initial={{ opacity: 0, x: -20 }}
-                                animate={{ opacity: 1, x: 0 }}
-                                transition={{ delay: rowIdx * 0.05 }}
-                              >
-                                {row.split(',').map((cell, cellIdx) => (
-                                  <td key={cellIdx} className="px-4 py-3 text-gray-300">
-                                    {cell}
-                                  </td>
+                        {(() => {
+                          const headers = Object.keys(response.results[0]);
+                          return (
+                            <table className="w-full text-sm">
+                              <thead>
+                                <tr className="border-b border-white/10">
+                                  {headers.map((header, idx) => (
+                                    <th key={idx} className="text-left px-4 py-3 font-semibold text-cyan-300">
+                                      {header}
+                                    </th>
+                                  ))}
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {response.results.slice(0, 100).map((row, rowIdx) => (
+                                  <motion.tr
+                                    key={rowIdx}
+                                    className="border-b border-white/5 hover:bg-white/5 transition-colors"
+                                    initial={{ opacity: 0, x: -20 }}
+                                    animate={{ opacity: 1, x: 0 }}
+                                    transition={{ delay: rowIdx * 0.02 }}
+                                  >
+                                    {headers.map((header, cellIdx) => (
+                                      <td key={cellIdx} className="px-4 py-3 text-gray-300">
+                                        {row[header] !== null && row[header] !== undefined ? String(row[header]) : '—'}
+                                      </td>
+                                    ))}
+                                  </motion.tr>
                                 ))}
-                              </motion.tr>
-                            ))}
-                          </tbody>
-                        </table>
+                              </tbody>
+                            </table>
+                          );
+                        })()}
+                        {response.results.length > 100 && (
+                          <p className="text-center text-gray-400 text-xs mt-4">
+                            Showing first 100 of {response.results.length} rows
+                          </p>
+                        )}
                       </div>
                     </motion.div>
                   )}
@@ -515,5 +560,4 @@ const NLPSQLApp = () => {
   );
 };
 
-// FIX: Changed the export to match the component name 'NLPSQLApp'.
 export default NLPSQLApp;

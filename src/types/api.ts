@@ -4,14 +4,11 @@ export interface QueryRequest {
 }
 
 export interface QueryResponse {
-  message?: string;
-  answer?: string;
-  tables?: string[];
-  tables_inspected?: string[][];
-  sql_query?: string;
-  csv?: string;
-  csv_result?: string;
-  reasoning?: string;
+  message: string;
+  tables_inspected: string[];  // Backend sends array of table names
+  sql_query: string;
+  reasoning: string;
+  results: Array<Record<string, any>>;  // Backend sends JSON array, not CSV
 }
 
 export interface HealthResponse {
